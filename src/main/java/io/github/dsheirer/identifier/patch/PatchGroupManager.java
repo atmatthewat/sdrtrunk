@@ -87,13 +87,14 @@ public class PatchGroupManager
     }
 
     /**
-     * Adds the patch group identifier to the set of managed patch groups.  If the patch group is already being
-     * managed, the new patch group argument is checked for additional patched talkgroups and they are added to the
-     * existing managed patch group.  Where the patch group version (super group sequence number) is different, the
-     * existing patch group is discarded and replaced with the updated version of the patch group.
+     * Adds the patch group identifier to the set of managed patch groups.  The patched talkgroups and radios in the
+     * argument are first removed from any other managed patch group.  If the patch group is already being managed and
+     * is not stale, the patched talkgroups and radios are added to it and its freshness is renewed; a stale or
+     * unmanaged patch group is replaced by the argument.
      *
      * @param patchGroupIdentifier to add or update
-     * @return true if the group was added or updated
+     * @param timestamp of the message carrying the patch group
+     * @return true if the patch group was added or replaced, or a patched talkgroup or radio was added to it
      */
     public synchronized boolean addPatchGroup(PatchGroupIdentifier patchGroupIdentifier, long timestamp)
     {
@@ -103,6 +104,8 @@ public class PatchGroupManager
 
         if(patchGroup > 0)
         {
+            removeFromOtherPatchGroups(update);
+
             if(mPatchGroupTrackerMap.containsKey(patchGroup))
             {
                 PatchGroupTracker tracker = mPatchGroupTrackerMap.get(patchGroup);
@@ -127,6 +130,27 @@ public class PatchGroupManager
         }
 
         return false;
+    }
+
+    /**
+     * Removes the talkgroups and radios of the patch group update from every other managed patch group.  The RFSS
+     * includes a talkgroup or radio in only one group regroup at a time and removes it from the existing group regroup
+     * before adding it to a new one (TIA-102.AABH 2.2.2.4), so an add to this patch group ends any other membership,
+     * even when the removal from the other patch group was not decoded or not sent.
+     *
+     * @param update containing the patched talkgroups and radios being added.
+     */
+    private void removeFromOtherPatchGroups(PatchGroup update)
+    {
+        int patchGroup = update.getPatchGroup().getValue();
+
+        for(Map.Entry<Integer,PatchGroupTracker> entry: mPatchGroupTrackerMap.entrySet())
+        {
+            if(entry.getKey() != patchGroup)
+            {
+                entry.getValue().remove(update);
+            }
+        }
     }
 
     /**
@@ -358,6 +382,25 @@ public class PatchGroupManager
             }
 
             return added;
+        }
+
+        /**
+         * Removes any of the patched talkgroups and radios in the patch group argument from this patch group.
+         * @param patchGroup containing talkgroups and radios to remove.
+         */
+        public void remove(PatchGroup patchGroup)
+        {
+            for(TalkgroupIdentifier talkgroup: patchGroup.getPatchedTalkgroupIdentifiers())
+            {
+                mTalkgroupTimestampMap.remove(talkgroup);
+                mPatchGroupIdentifier.getValue().removePatchedTalkgroup(talkgroup);
+            }
+
+            for(RadioIdentifier radio: patchGroup.getPatchedRadioIdentifiers())
+            {
+                mRadioTimestampMap.remove(radio);
+                mPatchGroupIdentifier.getValue().removePatchedRadio(radio);
+            }
         }
     }
 }
